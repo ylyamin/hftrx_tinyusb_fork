@@ -48,6 +48,13 @@ enum {
 // tinyUSB's OHCI implementation caps number of EDs to 8 bits
 TU_VERIFY_STATIC (ED_MAX <= 256, "Reduce CFG_TUH_DEVICE_MAX or CFG_TUH_ENDPOINT_MAX");
 
+// Alignment of ED and general TD. OHCI needs 16; with a CPU data cache use
+// the cache line size, so every descriptor has its own line and cleaning or
+// invalidating one never touches another one the controller is updating.
+#ifndef OHCI_DESC_ALIGN
+#define OHCI_DESC_ALIGN  64
+#endif
+
 //--------------------------------------------------------------------+
 // OHCI Data Structure
 //--------------------------------------------------------------------+
@@ -69,7 +76,7 @@ typedef struct TU_ATTR_ALIGNED(16) {
   uint32_t reserved2;
 }ohci_td_item_t;
 
-typedef struct TU_ATTR_ALIGNED(16)
+typedef struct TU_ATTR_ALIGNED(OHCI_DESC_ALIGN)
 {
 	// Word 0
 	uint32_t used                    : 1;
@@ -92,9 +99,9 @@ typedef struct TU_ATTR_ALIGNED(16)
 	volatile uint32_t buffer_end;
 } ohci_gtd_t;
 
-TU_VERIFY_STATIC( sizeof(ohci_gtd_t) == 16, "size is not correct" );
+TU_VERIFY_STATIC( sizeof(ohci_gtd_t) == OHCI_DESC_ALIGN, "size is not correct" );
 
-typedef struct TU_ATTR_ALIGNED(16)
+typedef struct TU_ATTR_ALIGNED(OHCI_DESC_ALIGN)
 {
   // Word 0
 	uint32_t dev_addr          : 7;
@@ -127,7 +134,7 @@ typedef struct TU_ATTR_ALIGNED(16)
 	volatile uint32_t next;
 } ohci_ed_t;
 
-TU_VERIFY_STATIC( sizeof(ohci_ed_t) == 16, "size is not correct" );
+TU_VERIFY_STATIC( sizeof(ohci_ed_t) == OHCI_DESC_ALIGN, "size is not correct" );
 
 typedef struct TU_ATTR_ALIGNED(32)
 {

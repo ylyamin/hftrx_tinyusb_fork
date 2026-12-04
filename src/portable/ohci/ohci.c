@@ -204,6 +204,9 @@ bool hcd_init(uint8_t rhport)
   ohci_data.bulk_head_ed.skip   = 1;
   ohci_data.period_head_ed.skip = 1;
 
+  // tables must be in memory before the controller is started below
+  ohci_data_clean_invalidate();
+
   //If OHCI hardware is in SMM mode, gain ownership (Ref OHCI spec 5.1.1.3.3)
   if (OHCI_REG->control_bit.interrupt_routing == 1)
   {
@@ -450,6 +453,9 @@ static ohci_gtd_t * gtd_find_free(void)
 
 static void td_insert_to_ed(ohci_ed_t* p_ed, ohci_gtd_t * p_gtd)
 {
+  // td_head is updated by the controller: read the current value from memory
+  hcd_dcache_invalidate(p_ed, sizeof(ohci_ed_t));
+
   // tail is always NULL
   if ( tu_align16(p_ed->td_head.address) == 0 )
   { // TD queue is empty --> head = TD
@@ -457,7 +463,9 @@ static void td_insert_to_ed(ohci_ed_t* p_ed, ohci_gtd_t * p_gtd)
   }
   else
   { // TODO currently only support queue up to 2 TD each endpoint at a time
-    ((ohci_gtd_t*) tu_align16((uintptr_t)_virt_addr((void *)(uintptr_t)p_ed->td_head.address)))->next = (uintptr_t) _phys_addr(p_gtd);
+    ohci_gtd_t* head_td = (ohci_gtd_t*) tu_align16((uintptr_t)_virt_addr((void *)(uintptr_t)p_ed->td_head.address));
+    hcd_dcache_invalidate(head_td, sizeof(ohci_gtd_t));
+    head_td->next = (uintptr_t) _phys_addr(p_gtd);
   }
   ohci_data_clean_invalidate();
 }
@@ -586,6 +594,9 @@ bool hcd_edpt_clear_stall(uint8_t rhport, uint8_t dev_addr, uint8_t ep_addr)
 {
   ohci_ed_t * const p_ed = ed_from_addr(dev_addr, ep_addr);
 
+  // td_head (halted, toggle) is written by the controller
+  hcd_dcache_invalidate(p_ed, sizeof(ohci_ed_t));
+
   p_ed->is_stalled = 0;
   p_ed->td_tail    &= 0x0Ful; // set tail pointer back to NULL
 
@@ -610,6 +621,7 @@ static ohci_td_item_t* list_reverse(ohci_td_item_t* td_head)
   while(td_head != NULL)
   {
     td_head = _virt_addr(td_head);
+    hcd_dcache_invalidate(td_head, sizeof(ohci_gtd_t)); // retired TD written by the controller
     uintptr_t next = td_head->next;
 
     // make current's item become reverse's first item
@@ -662,6 +674,9 @@ static void done_queue_isr(uint8_t hostid)
 {
   (void) hostid;
 
+  // done head is written by the controller: read it from memory
+  hcd_dcache_invalidate(&ohci_data.hcca, sizeof(ohci_data.hcca));
+
   // done head is written in reversed order of completion --> need to reverse the done queue first
   ohci_td_item_t* td_head = list_reverse ( (ohci_td_item_t*) tu_align16(ohci_data.hcca.done_head) );
   ohci_data.hcca.done_head = 0;
@@ -678,7 +693,9 @@ static void done_queue_isr(uint8_t hostid)
     if ( (qtd->delay_interrupt == OHCI_INT_ON_COMPLETE_YES) || (event != XFER_RESULT_SUCCESS) )
     {
       ohci_ed_t * const ed  = gtd_get_ed(qtd);
-      uint32_t const xferred_bytes = gtd_get_extra_data(qtd)->expected_bytes - gtd_xfer_byte_left((uint32_t) qtd->buffer_end, (uint32_t) qtd->current_buffer_pointer);
+      hcd_dcache_invalidate(ed, sizeof(ohci_ed_t)); // td_head written by the controller
+      uint16_t const expected_bytes = gtd_get_extra_data(qtd)->expected_bytes;
+      uint32_t const xferred_bytes = expected_bytes - gtd_xfer_byte_left((uint32_t) qtd->buffer_end, (uint32_t) qtd->current_buffer_pointer);
 
       // NOTE Assuming the current list is BULK and there is no other EDs in the list has queued TDs.
       // When there is a error resulting this ED is halted, and this EP still has other queued TD
@@ -695,6 +712,14 @@ static void done_queue_isr(uint8_t hostid)
       }
 
       uint8_t dir = (ed->ep_number == 0) ? (qtd->pid == PID_IN) : (ed->pid == PID_IN);
+
+      // IN: the controller wrote the data, drop stale cache lines before the
+      // class driver reads it (buffer starts expected_bytes before buffer_end)
+      if (dir && expected_bytes)
+      {
+        uint8_t const* buf = (uint8_t const*) _virt_addr((void *)(uintptr_t)(qtd->buffer_end - expected_bytes + 1));
+        hcd_dcache_invalidate(buf, expected_bytes);
+      }
 
       hcd_event_xfer_complete(ed->dev_addr, tu_edpt_addr(ed->ep_number, dir), xferred_bytes, event, true);
     }
