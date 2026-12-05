@@ -48,9 +48,7 @@ enum {
 // tinyUSB's OHCI implementation caps number of EDs to 8 bits
 TU_VERIFY_STATIC (ED_MAX <= 256, "Reduce CFG_TUH_DEVICE_MAX or CFG_TUH_ENDPOINT_MAX");
 
-// Alignment of ED and general TD. OHCI needs 16; with a CPU data cache use
-// the cache line size, so every descriptor has its own line and cleaning or
-// invalidating one never touches another one the controller is updating.
+// ED/TD alignment: cache line size
 #ifndef OHCI_DESC_ALIGN
 #define OHCI_DESC_ALIGN  64
 #endif

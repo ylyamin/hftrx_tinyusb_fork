@@ -713,8 +713,7 @@ static void done_queue_isr(uint8_t hostid)
 
       uint8_t dir = (ed->ep_number == 0) ? (qtd->pid == PID_IN) : (ed->pid == PID_IN);
 
-      // IN: the controller wrote the data, drop stale cache lines before the
-      // class driver reads it (buffer starts expected_bytes before buffer_end)
+      // IN data written by the controller
       if (dir && expected_bytes)
       {
         uint8_t const* buf = (uint8_t const*) _virt_addr((void *)(uintptr_t)(qtd->buffer_end - expected_bytes + 1));
